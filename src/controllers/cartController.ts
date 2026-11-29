@@ -135,6 +135,9 @@ export const addToCart = async (
       designState,
       state,
       specifications,
+      shippingAddress,
+      isGiftWrapped,
+      giftWrap,
     } = req.body;
 
     if (!itemName || typeof itemName !== "string" || !itemName.trim()) {
@@ -166,6 +169,21 @@ export const addToCart = async (
       : processedImage ? [processedImage] : [];
     const processedDesignState = designState ? sanitizeImages(designState, "cart") : {};
     const processedSpecifications = specifications ? sanitizeImages(specifications, "cart") : {};
+
+    const isGiftWrappedVal =
+      isGiftWrapped !== undefined
+        ? Boolean(isGiftWrapped)
+        : Boolean(giftWrap?.enabled);
+    const giftWrapVal = giftWrap
+      ? {
+          enabled: giftWrap.enabled !== undefined ? Boolean(giftWrap.enabled) : isGiftWrappedVal,
+          recipientName: giftWrap.recipientName || "",
+          message: giftWrap.message || "",
+          price: Number(giftWrap.price || 0),
+        }
+      : isGiftWrappedVal
+      ? { enabled: true, recipientName: "", message: "", price: 0 }
+      : undefined;
 
     const newItem = {
       _id: new mongoose.Types.ObjectId(),
@@ -201,6 +219,9 @@ export const addToCart = async (
       designState: processedDesignState,
       state: state ? sanitizeImages(state, "cart") : processedDesignState,
       specifications: processedSpecifications,
+      shippingAddress: shippingAddress || undefined,
+      isGiftWrapped: isGiftWrappedVal,
+      giftWrap: giftWrapVal,
     };
 
     cart.items.push(newItem as any);
@@ -234,15 +255,33 @@ export const getCart = async (
       // 1. Authenticated user: search strictly by token user id
       cart = await Cart.findOne({ userId: authenticatedUserId });
 
-      // If user has no cart, but passed a sessionId with an unclaimed guest cart, claim it
-      if (!cart && sessionId) {
-        cart = await Cart.findOne({
+      // If user has an unclaimed guest cart (by sessionId), merge/claim it
+      if (sessionId) {
+        const guestCart = await Cart.findOne({
           sessionId,
           $or: [{ userId: null }, { userId: { $exists: false } }, { userId: "" }],
         });
-        if (cart) {
-          cart.userId = authenticatedUserId;
-          await cart.save();
+
+        if (guestCart && guestCart.items && guestCart.items.length > 0) {
+          if (!cart) {
+            guestCart.userId = authenticatedUserId;
+            await guestCart.save();
+            cart = guestCart;
+          } else {
+            // Append any non-duplicate guest items into user cart
+            const existingKeys = new Set(
+              cart.items.map((it: any) => `${it.itemName}_${it.dimensions || it.size}_${it.price}`)
+            );
+            for (const gItem of guestCart.items) {
+              const key = `${gItem.itemName}_${gItem.dimensions || gItem.size}_${gItem.price}`;
+              if (!existingKeys.has(key)) {
+                cart.items.push(gItem);
+                existingKeys.add(key);
+              }
+            }
+            await cart.save();
+            await Cart.deleteOne({ _id: guestCart._id });
+          }
         }
       }
     } else if (effectiveUserId) {
@@ -322,7 +361,15 @@ export const updateCartItem = async (
       return;
     }
 
-    const { quantity, numberOfItem, price } = req.body;
+    const {
+      quantity,
+      numberOfItem,
+      price,
+      shippingAddress,
+      isGiftWrapped,
+      giftWrap,
+      applyToAll,
+    } = req.body;
     const targetItem = cart.items.find(
       (item: any) => item._id && item._id.toString() === itemId
     );
@@ -354,6 +401,62 @@ export const updateCartItem = async (
       }
     }
 
+    // Update individual shipping address
+    if (shippingAddress !== undefined) {
+      if (applyToAll) {
+        cart.items.forEach((item: any) => {
+          item.shippingAddress = shippingAddress;
+        });
+        cart.shippingAddress = shippingAddress;
+      } else {
+        targetItem.shippingAddress = shippingAddress;
+      }
+    }
+
+    // Update individual gift wrap option
+    if (isGiftWrapped !== undefined) {
+      const boolVal = Boolean(isGiftWrapped);
+      targetItem.isGiftWrapped = boolVal;
+      if (!targetItem.giftWrap) {
+        targetItem.giftWrap = { enabled: boolVal };
+      } else {
+        targetItem.giftWrap.enabled = boolVal;
+      }
+    }
+
+    if (giftWrap !== undefined) {
+      if (giftWrap === null) {
+        targetItem.giftWrap = null;
+        targetItem.isGiftWrapped = false;
+      } else {
+        const enabled =
+          giftWrap.enabled !== undefined
+            ? Boolean(giftWrap.enabled)
+            : isGiftWrapped !== undefined
+            ? Boolean(isGiftWrapped)
+            : true;
+        targetItem.giftWrap = {
+          enabled,
+          recipientName:
+            giftWrap.recipientName || targetItem.giftWrap?.recipientName || "",
+          message: giftWrap.message || targetItem.giftWrap?.message || "",
+          price: Number(giftWrap.price ?? targetItem.giftWrap?.price ?? 0),
+        };
+        targetItem.isGiftWrapped = enabled;
+      }
+    }
+
+    // Optional cart-level gift wrap
+    if (req.body.cartGiftWrap !== undefined) {
+      cart.giftWrap = req.body.cartGiftWrap;
+      if (req.body.cartGiftWrap?.enabled !== undefined) {
+        cart.isGiftWrapped = Boolean(req.body.cartGiftWrap.enabled);
+      }
+    } else if (req.body.cartIsGiftWrapped !== undefined) {
+      cart.isGiftWrapped = Boolean(req.body.cartIsGiftWrapped);
+    }
+
+    cart.markModified("items");
     await cart.save();
 
     res.status(200).json({

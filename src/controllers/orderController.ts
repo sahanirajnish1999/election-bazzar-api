@@ -3,6 +3,10 @@ import mongoose from "mongoose";
 import { Order, IOrderItem } from "../models/Order.Schema";
 import { Cart } from "../models/Cart.Schema";
 import { saveIfBase64, sanitizeImages } from "../utils/fileUpload";
+import {
+  validateAndCalculateCoupon,
+  recordCouponRedemption,
+} from "../services/couponService";
 
 // Generate unique order ID helper
 const generateOrderId = (): string => {
@@ -207,32 +211,58 @@ export const createOrder = async (
       pricing?.subtotal !== undefined
         ? Number(pricing.subtotal)
         : inputSubtotal !== undefined
-        ? Number(inputSubtotal)
-        : computedSubtotal;
+          ? Number(inputSubtotal)
+          : computedSubtotal;
 
-    const discount = pricing?.discount !== undefined ? Number(pricing.discount) : 0;
+    // Coupon validation & discount calculation
+    const rawCouponCode =
+      req.body.couponCode ||
+      pricing?.couponCode ||
+      req.body.code ||
+      null;
+
+    let discount = pricing?.discount !== undefined ? Number(pricing.discount) : 0;
+    let appliedCouponCode: string | null = null;
+    let appliedCouponId: mongoose.Types.ObjectId | null = null;
+
+    if (rawCouponCode && typeof rawCouponCode === "string" && rawCouponCode.trim()) {
+      const validation = await validateAndCalculateCoupon(rawCouponCode, subtotal);
+      if (!validation.isValid) {
+        res.status(400).json({
+          success: false,
+          message: `Cannot place order: ${validation.message}`,
+        });
+        return;
+      }
+      discount = validation.discountAmount;
+      appliedCouponCode = validation.coupon?.code || rawCouponCode.trim().toUpperCase();
+      if (validation.coupon?._id) {
+        appliedCouponId = new mongoose.Types.ObjectId(validation.coupon._id);
+      }
+    }
+
     const tax =
       pricing?.taxes !== undefined
         ? Number(pricing.taxes)
         : inputTax !== undefined
-        ? Number(inputTax)
-        : 0;
+          ? Number(inputTax)
+          : 0;
 
     const shippingFee =
       pricing?.shipping !== undefined
         ? Number(pricing.shipping)
         : inputShippingFee !== undefined
-        ? Number(inputShippingFee)
-        : 0;
+          ? Number(inputShippingFee)
+          : 0;
 
     const totalAmount =
-      pricing?.total !== undefined
+      pricing?.total !== undefined && !rawCouponCode
         ? Number(pricing.total)
-        : inputTotalAmount !== undefined
-        ? Number(inputTotalAmount)
-        : inputTotalPrice !== undefined
-        ? Number(inputTotalPrice)
-        : Math.max(0, subtotal - discount + tax + shippingFee);
+        : inputTotalAmount !== undefined && !rawCouponCode
+          ? Number(inputTotalAmount)
+          : inputTotalPrice !== undefined && !rawCouponCode
+            ? Number(inputTotalPrice)
+            : Math.max(0, Number((subtotal - discount + tax + shippingFee).toFixed(2)));
 
     const orderId = generateOrderId();
 
@@ -244,6 +274,9 @@ export const createOrder = async (
       shippingAddress,
       paymentDetails,
       subtotal,
+      discount,
+      couponCode: appliedCouponCode,
+      couponId: appliedCouponId,
       tax,
       shippingFee,
       totalAmount,
@@ -251,6 +284,15 @@ export const createOrder = async (
     });
 
     await order.save();
+
+    // Increment coupon and offer usage count if a coupon was used
+    if (appliedCouponCode) {
+      try {
+        await recordCouponRedemption(appliedCouponCode);
+      } catch (redemptionErr: any) {
+        console.error("Failed to record coupon redemption:", redemptionErr.message);
+      }
+    }
 
     // Clear cart if requested and cart exists
     if (clearCartAfterOrder) {
@@ -281,11 +323,11 @@ export const createOrder = async (
         subtotal: order.subtotal,
         pricing: {
           subtotal: order.subtotal,
-          discount,
+          discount: order.discount !== undefined ? order.discount : discount,
           shipping: order.shippingFee,
           taxes: order.tax,
           total: order.totalAmount,
-          couponCode: pricing?.couponCode,
+          couponCode: order.couponCode || pricing?.couponCode || null,
         },
         items: order.items,
         shippingAddress: order.shippingAddress,

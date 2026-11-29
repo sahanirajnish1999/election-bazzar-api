@@ -20,6 +20,7 @@ import wishlistRoutes from "./routes/wishlistRoutes";
 import compareRoutes from "./routes/compareRoutes";
 import imageRoutes from "./routes/imageRoutes";
 import newsletterRoutes from "./routes/newsletterRoutes";
+import offerRoutes from "./routes/offerRoutes";
 
 const app = express();
 
@@ -71,8 +72,10 @@ app.use("/api/v1/wishlist", wishlistRoutes);
 app.use("/api/v1/compare", compareRoutes);
 app.use("/api/v1/images", imageRoutes);
 app.use("/api/v1/newsletter", newsletterRoutes);
-
-
+app.use("/api/v1/offers", offerRoutes);
+app.use("/api/v1/coupons", offerRoutes);
+app.use("/api/offers", offerRoutes);
+app.use("/api/coupons", offerRoutes);
 
 app.use((err: any, req: any, res: any, _next: any) => {
   const statusCode = err.status || 500;

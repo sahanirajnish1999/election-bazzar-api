@@ -5,6 +5,7 @@ import { User, IUser } from "../models/User.Schema";
 import { Otp } from "../models/Otp.Schema";
 import { generateUserToken } from "../utils/jwtHelper";
 import { saveBase64Image, isBase64DataUrl } from "../utils/fileUpload";
+import { sendOtpEmail } from "../services/emailOtpService";
 
 // In-memory cache for fast OTP validation
 const memoryOtpStore = new Map<string, { otp: string; expiresAt: number }>();
@@ -28,25 +29,51 @@ export const sendOtp = async (
   try {
     const { mobile, firstName, lastName, email } = req.body;
 
+    // Strict validation: Email is mandatory
+    if (!email || typeof email !== "string" || !email.trim()) {
+      res.status(400).json({
+        success: false,
+        message: "Email address is required to receive verification OTP.",
+      });
+      return;
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+    if (!emailRegex.test(cleanEmail)) {
+      res.status(400).json({
+        success: false,
+        message: "Please enter a valid email address (e.g. name@example.com).",
+      });
+      return;
+    }
+
     if (!mobile || typeof mobile !== "string" || !mobile.trim()) {
       res.status(400).json({
         success: false,
-        message: "Unable to send OTP. Please check mobile number.",
+        message: "Mobile number is required.",
       });
       return;
     }
 
     const cleanMobile = mobile.trim().replace(/[^0-9+]/g, "");
+    const displayName = `${firstName || ""} ${lastName || ""}`.trim();
 
     // Generate secure 6-digit OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
-    // 1. Store in memory for instant lookup
+    // 1. Store in memory for instant lookup (keyed by mobile and email)
     memoryOtpStore.set(cleanMobile, {
       otp,
       expiresAt: expiresAt.getTime(),
     });
+    if (cleanEmail) {
+      memoryOtpStore.set(cleanEmail, {
+        otp,
+        expiresAt: expiresAt.getTime(),
+      });
+    }
 
     // 2. Persist in MongoDB with TTL index
     try {
@@ -54,7 +81,7 @@ export const sendOtp = async (
         { mobile: cleanMobile },
         {
           mobile: cleanMobile,
-          email: email ? String(email).trim().toLowerCase() : "",
+          email: cleanEmail,
           otp,
           expiresAt,
           createdAt: new Date(),
@@ -65,16 +92,36 @@ export const sendOtp = async (
       console.warn("[AUTH] Failed to persist OTP to DB, relying on memory store:", dbErr);
     }
 
+    // 3. Dispatch Email OTP via separate email service
+    let emailSent = false;
+    if (cleanEmail) {
+      try {
+        const emailRes = await sendOtpEmail({
+          to: cleanEmail,
+          name: displayName || "Customer",
+          otp,
+          expiryMinutes: 10,
+        });
+        emailSent = emailRes.success;
+      } catch (mailErr) {
+        console.error("[AUTH] Error invoking sendOtpEmail:", mailErr);
+      }
+    }
+
     // Development & test logging
     console.log(`\n========================================`);
-    console.log(`📲 [AUTH OTP] Mobile: ${cleanMobile}`);
-    console.log(`🔑 [AUTH OTP] Code  : ${otp}`);
-    console.log(`⏳ [AUTH OTP] Expires: 10 minutes`);
+    console.log(`📲 [AUTH OTP] Mobile   : ${cleanMobile}`);
+    console.log(`📧 [AUTH OTP] Email    : ${cleanEmail || "N/A"} (Sent: ${emailSent})`);
+    console.log(`🔑 [AUTH OTP] Code     : ${otp}`);
+    console.log(`⏳ [AUTH OTP] Expires  : 10 minutes`);
     console.log(`========================================\n`);
 
     res.status(200).json({
       success: true,
-      message: "OTP sent successfully to your mobile number.",
+      message: cleanEmail
+        ? `OTP has been sent to your email (${cleanEmail}).`
+        : "OTP sent successfully to your mobile number.",
+      emailSent,
     });
   } catch (error) {
     next(error);
@@ -93,46 +140,60 @@ export const verifyOtp = async (
   try {
     const { mobile, otp, firstName, lastName, name, email } = req.body;
 
-    if (!mobile || !otp) {
+    if ((!mobile && !email) || !otp) {
       res.status(400).json({
         success: false,
-        message: "Mobile number and OTP code are required",
+        message: "Mobile number or Email and OTP code are required",
       });
       return;
     }
 
-    const cleanMobile = String(mobile).trim().replace(/[^0-9+]/g, "");
+    const cleanMobile = mobile ? String(mobile).trim().replace(/[^0-9+]/g, "") : "";
+    const cleanEmail = email && typeof email === "string" ? email.toLowerCase().trim() : "";
     const cleanOtp = String(otp).trim();
 
     let isValid = false;
 
     // Developer convenience test OTP
-    if (process.env.NODE_ENV !== "production" && cleanOtp === "123456") {
+    if (process.env.NODE_ENV !== "production" && (cleanOtp === "123456" || cleanOtp === "111111")) {
       isValid = true;
     }
 
-    // 1. Check in-memory store
-    if (!isValid) {
+    // 1. Check in-memory store by mobile or email
+    if (!isValid && cleanMobile) {
       const memoryRecord = memoryOtpStore.get(cleanMobile);
       if (memoryRecord && memoryRecord.otp === cleanOtp && Date.now() <= memoryRecord.expiresAt) {
         isValid = true;
         memoryOtpStore.delete(cleanMobile);
       }
     }
+    if (!isValid && cleanEmail) {
+      const memoryRecord = memoryOtpStore.get(cleanEmail);
+      if (memoryRecord && memoryRecord.otp === cleanOtp && Date.now() <= memoryRecord.expiresAt) {
+        isValid = true;
+        memoryOtpStore.delete(cleanEmail);
+      }
+    }
 
     // 2. Check MongoDB collection if memory missed
     if (!isValid) {
-      const dbRecord = await Otp.findOne({ mobile: cleanMobile, otp: cleanOtp });
-      if (dbRecord && new Date(dbRecord.expiresAt).getTime() > Date.now()) {
-        isValid = true;
-        await Otp.deleteOne({ _id: dbRecord._id });
+      const orConditions: any[] = [];
+      if (cleanMobile) orConditions.push({ mobile: cleanMobile, otp: cleanOtp });
+      if (cleanEmail) orConditions.push({ email: cleanEmail, otp: cleanOtp });
+
+      if (orConditions.length > 0) {
+        const dbRecord = await Otp.findOne({ $or: orConditions });
+        if (dbRecord && new Date(dbRecord.expiresAt).getTime() > Date.now()) {
+          isValid = true;
+          await Otp.deleteOne({ _id: dbRecord._id });
+        }
       }
     }
 
     if (!isValid) {
       res.status(400).json({
         success: false,
-        message: "Invalid OTP code or OTP expired.",
+        message: "Invalid OTP code or OTP expired. Please try again.",
       });
       return;
     }
@@ -142,8 +203,6 @@ export const verifyOtp = async (
       (name && String(name).trim()) ||
       `${firstName || ""} ${lastName || ""}`.trim() ||
       "Studio Member";
-
-    const cleanEmail = email && typeof email === "string" ? email.toLowerCase().trim() : "";
 
     // Find existing user by mobile or email
     let user: IUser | null = await User.findOne({ mobile: cleanMobile });
