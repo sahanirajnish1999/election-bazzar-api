@@ -34,6 +34,9 @@ export interface IOrderItem {
   designState?: Record<string, any>;
   state?: Record<string, any>;
   specifications?: Record<string, any>;
+  shippingAddress?: IShippingAddress | null;
+  isGiftWrapped?: boolean;
+  giftWrap?: IGiftWrap | null;
 }
 
 export interface IShippingAddress {
@@ -43,11 +46,19 @@ export interface IShippingAddress {
   phone?: string;
   address?: string;
   street?: string;
+  locality?: string;
   city?: string;
   state?: string;
   pincode?: string;
   zipCode?: string;
   country?: string;
+}
+
+export interface IGiftWrap {
+  enabled?: boolean;
+  recipientName?: string;
+  message?: string;
+  price?: number;
 }
 
 export interface IPaymentDetails {
@@ -63,8 +74,13 @@ export interface IOrder extends Document {
   sessionId?: string;
   items: IOrderItem[];
   shippingAddress: IShippingAddress;
+  isGiftWrapped?: boolean;
+  giftWrap?: IGiftWrap | null;
   paymentDetails: IPaymentDetails;
   subtotal: number;
+  discount?: number;
+  couponCode?: string;
+  couponId?: Types.ObjectId;
   tax: number;
   shippingFee: number;
   totalAmount: number;
@@ -107,6 +123,27 @@ const OrderItemSchema = new Schema<IOrderItem>(
     designState: { type: Schema.Types.Mixed, default: {} },
     state: { type: Schema.Types.Mixed, default: {} },
     specifications: { type: Schema.Types.Mixed, default: {} },
+    shippingAddress: {
+      fullName: { type: String, trim: true },
+      name: { type: String, trim: true },
+      email: { type: String, trim: true },
+      phone: { type: String, trim: true },
+      address: { type: String, trim: true },
+      street: { type: String, trim: true },
+      locality: { type: String, trim: true },
+      city: { type: String, trim: true },
+      state: { type: String, trim: true },
+      pincode: { type: String, trim: true },
+      zipCode: { type: String, trim: true },
+      country: { type: String, trim: true, default: "India" },
+    },
+    isGiftWrapped: { type: Boolean, default: false },
+    giftWrap: {
+      enabled: { type: Boolean, default: false },
+      recipientName: { type: String, trim: true },
+      message: { type: String, trim: true },
+      price: { type: Number, default: 0 },
+    },
   },
   { _id: true, timestamps: false, strict: false }
 );
@@ -119,11 +156,22 @@ const ShippingAddressSchema = new Schema<IShippingAddress>(
     phone: { type: String, trim: true },
     address: { type: String, trim: true },
     street: { type: String, trim: true },
+    locality: { type: String, trim: true },
     city: { type: String, trim: true },
     state: { type: String, trim: true },
     pincode: { type: String, trim: true },
     zipCode: { type: String, trim: true },
     country: { type: String, trim: true, default: "India" },
+  },
+  { _id: false }
+);
+
+const GiftWrapSchema = new Schema<IGiftWrap>(
+  {
+    enabled: { type: Boolean, default: false },
+    recipientName: { type: String, trim: true },
+    message: { type: String, trim: true },
+    price: { type: Number, default: 0 },
   },
   { _id: false }
 );
@@ -172,6 +220,14 @@ const OrderSchema = new Schema<IOrder>(
       type: ShippingAddressSchema,
       default: {},
     },
+    isGiftWrapped: {
+      type: Boolean,
+      default: false,
+    },
+    giftWrap: {
+      type: GiftWrapSchema,
+      default: null,
+    },
     paymentDetails: {
       type: PaymentDetailsSchema,
       default: () => ({ paymentMethod: "COD", paymentStatus: "pending" }),
@@ -180,6 +236,21 @@ const OrderSchema = new Schema<IOrder>(
       type: Number,
       required: true,
       default: 0,
+    },
+    discount: {
+      type: Number,
+      default: 0,
+    },
+    couponCode: {
+      type: String,
+      trim: true,
+      default: null,
+      index: true,
+    },
+    couponId: {
+      type: Schema.Types.ObjectId,
+      ref: "Coupon",
+      default: null,
     },
     tax: {
       type: Number,

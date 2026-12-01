@@ -1,5 +1,27 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
+export interface IShippingAddress {
+  fullName?: string;
+  name?: string;
+  email?: string;
+  phone?: string;
+  address?: string;
+  street?: string;
+  locality?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  zipCode?: string;
+  country?: string;
+}
+
+export interface IGiftWrap {
+  enabled?: boolean;
+  recipientName?: string;
+  message?: string;
+  price?: number;
+}
+
 export interface ICartItem {
   _id?: Types.ObjectId;
   itemName: string;
@@ -34,6 +56,9 @@ export interface ICartItem {
   designState?: Record<string, any>;
   state?: Record<string, any>;
   specifications?: Record<string, any>;
+  shippingAddress?: IShippingAddress | null;
+  isGiftWrapped?: boolean;
+  giftWrap?: IGiftWrap | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -42,6 +67,9 @@ export interface ICart extends Document {
   userId?: string;
   sessionId?: string;
   items: ICartItem[];
+  shippingAddress?: IShippingAddress | null;
+  isGiftWrapped?: boolean;
+  giftWrap?: IGiftWrap | null;
   totalPrice: number;
   totalQuantity: number;
   createdAt: Date;
@@ -94,6 +122,27 @@ const CartItemSchema = new Schema<ICartItem>(
     designState: { type: Schema.Types.Mixed, default: {} },
     state: { type: Schema.Types.Mixed, default: {} },
     specifications: { type: Schema.Types.Mixed, default: {} },
+    shippingAddress: {
+      fullName: { type: String, trim: true },
+      name: { type: String, trim: true },
+      email: { type: String, trim: true },
+      phone: { type: String, trim: true },
+      address: { type: String, trim: true },
+      street: { type: String, trim: true },
+      locality: { type: String, trim: true },
+      city: { type: String, trim: true },
+      state: { type: String, trim: true },
+      pincode: { type: String, trim: true },
+      zipCode: { type: String, trim: true },
+      country: { type: String, trim: true, default: "India" },
+    },
+    isGiftWrapped: { type: Boolean, default: false },
+    giftWrap: {
+      enabled: { type: Boolean, default: false },
+      recipientName: { type: String, trim: true },
+      message: { type: String, trim: true },
+      price: { type: Number, default: 0 },
+    },
   },
   { timestamps: true, strict: false }
 );
@@ -111,6 +160,27 @@ const CartSchema = new Schema<ICart>(
       default: null,
     },
     items: [CartItemSchema],
+    shippingAddress: {
+      fullName: { type: String, trim: true },
+      name: { type: String, trim: true },
+      email: { type: String, trim: true },
+      phone: { type: String, trim: true },
+      address: { type: String, trim: true },
+      street: { type: String, trim: true },
+      locality: { type: String, trim: true },
+      city: { type: String, trim: true },
+      state: { type: String, trim: true },
+      pincode: { type: String, trim: true },
+      zipCode: { type: String, trim: true },
+      country: { type: String, trim: true, default: "India" },
+    },
+    isGiftWrapped: { type: Boolean, default: false },
+    giftWrap: {
+      enabled: { type: Boolean, default: false },
+      recipientName: { type: String, trim: true },
+      message: { type: String, trim: true },
+      price: { type: Number, default: 0 },
+    },
     totalPrice: {
       type: Number,
       default: 0,
