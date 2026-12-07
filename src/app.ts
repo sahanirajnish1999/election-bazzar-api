@@ -21,6 +21,8 @@ import compareRoutes from "./routes/compareRoutes";
 import imageRoutes from "./routes/imageRoutes";
 import newsletterRoutes from "./routes/newsletterRoutes";
 import offerRoutes from "./routes/offerRoutes";
+import complaintRoutes from "./routes/complaintRoutes";
+import ratingRoutes from "./routes/ratingRoutes";
 
 const app = express();
 
@@ -48,6 +50,7 @@ app.use(
       "X-Auth-Token",
       "token",
     ],
+    exposedHeaders: ["X-Canvas-Session"],
     credentials: true,
   }),
 );
@@ -74,6 +77,8 @@ app.use("/api/v1/images", imageRoutes);
 app.use("/api/v1/newsletter", newsletterRoutes);
 app.use("/api/v1/offers", offerRoutes);
 app.use("/api/v1/coupons", offerRoutes);
+app.use("/api/v1/complaints", complaintRoutes);
+app.use("/api/v1/ratings", ratingRoutes);
 app.use("/api/offers", offerRoutes);
 app.use("/api/coupons", offerRoutes);
 

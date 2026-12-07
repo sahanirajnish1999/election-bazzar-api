@@ -1,10 +1,12 @@
 import mongoose, { Document, Schema } from "mongoose";
 
 export interface IUserAddress {
+  _id?: any;
   fullName?: string;
   phone?: string;
   streetAddress?: string;
   address?: string;
+  locality?: string;
   city?: string;
   state?: string;
   pincode?: string;
@@ -32,6 +34,7 @@ const AddressSchema = new Schema<IUserAddress>(
     phone: { type: String, trim: true },
     streetAddress: { type: String, trim: true },
     address: { type: String, trim: true },
+    locality: { type: String, trim: true },
     city: { type: String, trim: true },
     state: { type: String, trim: true },
     pincode: { type: String, trim: true },

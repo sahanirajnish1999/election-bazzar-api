@@ -1,11 +1,30 @@
 import { Request, Response, NextFunction } from "express";
-import fs from "fs";
-import path from "path";
 import { User, IUser } from "../models/User.Schema";
 import { Otp } from "../models/Otp.Schema";
 import { generateUserToken } from "../utils/jwtHelper";
 import { saveBase64Image, isBase64DataUrl } from "../utils/fileUpload";
 import { sendOtpEmail } from "../services/emailOtpService";
+import {
+  normalizeUserAddress,
+  resolveUserAddresses,
+  upsertUserAddress,
+} from "../utils/addressHelper";
+
+const buildUserProfilePayload = async (user: IUser) => {
+  const { addresses, primaryAddress } = await resolveUserAddresses(user);
+  return {
+    _id: user._id,
+    name: user.name,
+    email: user.email,
+    mobile: user.mobile,
+    profileImage: user.profileImage || "",
+    isVerified: user.isVerified,
+    role: user.role,
+    address: primaryAddress,
+    addresses,
+    createdAt: user.createdAt,
+  };
+};
 
 // In-memory cache for fast OTP validation
 const memoryOtpStore = new Map<string, { otp: string; expiresAt: number }>();
@@ -252,17 +271,12 @@ export const verifyOtp = async (
       name: user.name,
     });
 
+    const profileData = await buildUserProfilePayload(user);
+
     res.status(200).json({
       success: true,
       token,
-      data: {
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        mobile: user.mobile,
-        profileImage: user.profileImage || "",
-        isVerified: user.isVerified,
-      },
+      data: profileData,
     });
   } catch (error) {
     next(error);
@@ -298,19 +312,11 @@ export const getProfile = async (
       return;
     }
 
+    const profileData = await buildUserProfilePayload(user);
+
     res.status(200).json({
       success: true,
-      data: {
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        mobile: user.mobile,
-        profileImage: user.profileImage || "",
-        isVerified: user.isVerified,
-        role: user.role,
-        addresses: user.addresses || [],
-        createdAt: user.createdAt,
-      },
+      data: profileData,
     });
   } catch (error) {
     next(error);
@@ -319,7 +325,7 @@ export const getProfile = async (
 
 /**
  * PUT /api/v1/auth/profile
- * Updates profile details (name, email, mobile)
+ * Updates profile details (name, email, mobile, address/addresses)
  */
 export const updateProfile = async (
   req: Request,
@@ -346,7 +352,27 @@ export const updateProfile = async (
       return;
     }
 
-    const { name, email, mobile, phone, firstName, lastName } = req.body;
+    const {
+      name,
+      email,
+      mobile,
+      phone,
+      firstName,
+      lastName,
+      address,
+      addresses,
+      streetAddress,
+      street,
+      addressLine,
+      locality,
+      city,
+      state,
+      stateName,
+      pincode,
+      zipCode,
+      postalCode,
+      country,
+    } = req.body;
 
     if (name && typeof name === "string") user.name = name.trim();
     if (firstName && typeof firstName === "string") user.firstName = firstName.trim();
@@ -358,18 +384,63 @@ export const updateProfile = async (
       user.mobile = targetMobile.trim();
     }
 
+    if (Array.isArray(addresses)) {
+      const normalizedList = addresses
+        .map((addr: any) =>
+          normalizeUserAddress(addr, { name: user.name, mobile: user.mobile })
+        )
+        .filter((addr): addr is NonNullable<typeof addr> => addr !== null);
+
+      if (normalizedList.length > 0 && !normalizedList.some((a) => a.isDefault)) {
+        normalizedList[0].isDefault = true;
+      }
+      user.addresses = normalizedList;
+    } else if (address && typeof address === "object") {
+      upsertUserAddress(user, address, { setDefault: true, replaceDefault: true });
+    } else if (
+      [
+        streetAddress,
+        address,
+        street,
+        addressLine,
+        locality,
+        city,
+        state,
+        stateName,
+        pincode,
+        zipCode,
+        postalCode,
+      ].some((v) => typeof v === "string" && v.trim().length > 0)
+    ) {
+      upsertUserAddress(
+        user,
+        {
+          fullName: user.name,
+          phone: user.mobile,
+          streetAddress,
+          address: typeof address === "string" ? address : undefined,
+          street,
+          addressLine,
+          locality,
+          city,
+          state,
+          stateName,
+          pincode,
+          zipCode,
+          postalCode,
+          country,
+        },
+        { setDefault: true, replaceDefault: true }
+      );
+    }
+
     await user.save();
+
+    const profileData = await buildUserProfilePayload(user);
 
     res.status(200).json({
       success: true,
-      data: {
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        mobile: user.mobile,
-        profileImage: user.profileImage || "",
-        isVerified: user.isVerified,
-      },
+      data: profileData,
       message: "Profile updated successfully",
     });
   } catch (error) {
@@ -409,8 +480,21 @@ export const uploadProfileImage = async (
     const baseUrl = getBaseUrl(req);
     let imageUrl = "";
 
-    // 1. Multipart file upload
-    const file = req.file || (req.files && Array.isArray(req.files) ? req.files[0] : null);
+    // 1. Multipart file upload (supports .single, .any array, and .fields object map)
+    let file: Express.Multer.File | null = req.file || null;
+    if (!file && req.files) {
+      if (Array.isArray(req.files)) {
+        file = req.files[0] || null;
+      } else {
+        const filesMap = req.files as { [fieldname: string]: Express.Multer.File[] };
+        for (const key of Object.keys(filesMap)) {
+          if (Array.isArray(filesMap[key]) && filesMap[key].length > 0) {
+            file = filesMap[key][0];
+            break;
+          }
+        }
+      }
+    }
     if (file) {
       imageUrl = `${baseUrl}/uploads/images/${file.filename}`;
     }
