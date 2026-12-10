@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { promoteTempImageUrlToPermanent } from "../services/tempImageService";
 
 export const isBase64DataUrl = (str: any): boolean => {
   return typeof str === "string" && str.startsWith("data:") && str.includes(";base64,");
@@ -67,6 +68,9 @@ export const saveIfBase64 = (
       console.error("Failed to save base64 image:", e.message);
       return value;
     }
+  }
+  if (value.includes("/api/v1/images/")) {
+    return promoteTempImageUrlToPermanent(value, folderName);
   }
   return value;
 };

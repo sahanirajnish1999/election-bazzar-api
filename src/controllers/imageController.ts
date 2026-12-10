@@ -1,15 +1,55 @@
 import { Request, Response, NextFunction } from "express";
-import fs from "fs";
-import path from "path";
-import { saveBase64Image, isBase64DataUrl } from "../utils/fileUpload";
-
-const UPLOAD_DIR = path.join(process.cwd(), "uploads", "images");
+import { isBase64DataUrl } from "../utils/fileUpload";
+import {
+  claimTempImagesForUser,
+  createTempImageFromBase64,
+  createTempImageFromMulterFile,
+  deleteSessionTempImages,
+  deleteSingleAuthorizedTempImage,
+  ensureSessionId,
+  getAuthorizedTempImage,
+  getSessionIdFromRequest,
+  listSessionTempImages,
+} from "../services/tempImageService";
+import { ITempImage } from "../models/TempImage.Schema";
 
 const getBaseUrl = (req: Request): string => {
   const forwardedProto = req.headers["x-forwarded-proto"] as string;
   const protocol = forwardedProto || req.protocol || "http";
   const host = req.get("host") || "localhost:5001";
   return `${protocol}://${host}`;
+};
+
+const formatTempImage = (doc: ITempImage, baseUrl: string) => {
+  const relativeUrl = `/api/v1/images/${doc.imageId}/file`;
+  const fullUrl = `${baseUrl}${relativeUrl}`;
+  return {
+    imageId: doc.imageId,
+    filename: doc.filename,
+    originalName: doc.originalName,
+    relativeUrl,
+    url: fullUrl,
+    imageUrl: fullUrl,
+    previewUrl: fullUrl,
+    size: doc.size,
+    mimetype: doc.mimetype,
+    lastActivityAt: doc.lastActivityAt,
+    expiresAt: doc.expiresAt,
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+  };
+};
+
+const extractBodyPayload = (req: Request): Record<string, any> => {
+  if (!req.body) return {};
+  if (typeof req.body === "string") {
+    try {
+      return JSON.parse(req.body);
+    } catch {
+      return {};
+    }
+  }
+  return req.body;
 };
 
 export const uploadImage = async (
@@ -19,46 +59,33 @@ export const uploadImage = async (
 ): Promise<void> => {
   try {
     const baseUrl = getBaseUrl(req);
-    const uploadedFiles: Array<{
-      filename: string;
-      relativeUrl: string;
-      url: string;
-      imageUrl: string;
-      size: number;
-      mimetype: string;
-    }> = [];
+    const sessionId = ensureSessionId(req, res);
+    const userId = req.user?.id || null;
 
-    // 1. Check if files were uploaded via multipart/form-data
-    const filesMap = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
-    if (filesMap) {
+    const uploadedDocs: ITempImage[] = [];
+
+    // 1. Collect files from multipart/form-data (handles multer .any(), .fields(), and .single())
+    const multerFiles: Express.Multer.File[] = [];
+    if (Array.isArray(req.files)) {
+      multerFiles.push(...req.files);
+    } else if (req.files && typeof req.files === "object") {
+      const filesMap = req.files as { [fieldname: string]: Express.Multer.File[] };
       for (const field of Object.keys(filesMap)) {
-        for (const file of filesMap[field]) {
-          const relativeUrl = `/uploads/images/${file.filename}`;
-          uploadedFiles.push({
-            filename: file.filename,
-            relativeUrl,
-            url: `${baseUrl}${relativeUrl}`,
-            imageUrl: `${baseUrl}${relativeUrl}`,
-            size: file.size,
-            mimetype: file.mimetype,
-          });
+        if (Array.isArray(filesMap[field])) {
+          multerFiles.push(...filesMap[field]);
         }
       }
     } else if (req.file) {
-      const file = req.file;
-      const relativeUrl = `/uploads/images/${file.filename}`;
-      uploadedFiles.push({
-        filename: file.filename,
-        relativeUrl,
-        url: `${baseUrl}${relativeUrl}`,
-        imageUrl: `${baseUrl}${relativeUrl}`,
-        size: file.size,
-        mimetype: file.mimetype,
-      });
+      multerFiles.push(req.file);
     }
 
-    // 2. Check if image was sent as base64 in JSON body
-    if (uploadedFiles.length === 0 && req.body) {
+    for (const file of multerFiles) {
+      const doc = await createTempImageFromMulterFile(file, sessionId, userId);
+      uploadedDocs.push(doc);
+    }
+
+    // 2. Fallback: support base64 JSON body if no multipart files were sent
+    if (uploadedDocs.length === 0 && req.body) {
       const rawBase64 =
         req.body.image ||
         req.body.file ||
@@ -67,79 +94,45 @@ export const uploadImage = async (
         req.body.imageUrl;
 
       if (rawBase64 && typeof rawBase64 === "string") {
-        const folderName = req.body.folder || "images";
-        const relativeUrl = saveBase64Image(rawBase64, folderName);
-        const filename = path.basename(relativeUrl);
-        const fullFilePath = path.join(process.cwd(), relativeUrl.startsWith("/") ? relativeUrl.slice(1) : relativeUrl);
-        let size = 0;
-        try {
-          size = fs.statSync(fullFilePath).size;
-        } catch {
-          // ignore
-        }
-
-        uploadedFiles.push({
-          filename,
-          relativeUrl,
-          url: `${baseUrl}${relativeUrl}`,
-          imageUrl: `${baseUrl}${relativeUrl}`,
-          size,
-          mimetype: rawBase64.startsWith("data:")
-            ? rawBase64.slice(5, rawBase64.indexOf(";base64,"))
-            : "image/png",
-        });
+        const doc = await createTempImageFromBase64(rawBase64, sessionId, userId);
+        uploadedDocs.push(doc);
       } else if (Array.isArray(req.body.images || req.body.files)) {
         const list = req.body.images || req.body.files;
         for (const item of list) {
           if (typeof item === "string" && (isBase64DataUrl(item) || item.startsWith("data:image/"))) {
-            const folderName = req.body.folder || "images";
-            const relativeUrl = saveBase64Image(item, folderName);
-            const filename = path.basename(relativeUrl);
-            uploadedFiles.push({
-              filename,
-              relativeUrl,
-              url: `${baseUrl}${relativeUrl}`,
-              imageUrl: `${baseUrl}${relativeUrl}`,
-              size: 0,
-              mimetype: "image/png",
-            });
+            const doc = await createTempImageFromBase64(item, sessionId, userId);
+            uploadedDocs.push(doc);
           }
         }
       }
     }
 
-    if (uploadedFiles.length === 0) {
+    if (uploadedDocs.length === 0) {
       res.status(400).json({
         success: false,
         message:
-          "No image provided. Please upload an image using multipart form-data (field name: 'image' or 'file') or JSON body ({ image: 'data:image/png;base64,...' })",
+          "No image provided. Please upload an image using multipart/form-data (field name: 'image' or 'file') or JSON body ({ image: 'data:image/png;base64,...' })",
       });
       return;
     }
 
-    const primaryFile = uploadedFiles[0];
+    const formattedFiles = uploadedDocs.map((doc) => formatTempImage(doc, baseUrl));
+    const primaryFile = formattedFiles[0];
 
     res.status(201).json({
       success: true,
-      message: "Image uploaded successfully",
-      imageId: primaryFile.filename,
+      message: "Temporary image uploaded successfully",
+      imageId: primaryFile.imageId,
       url: primaryFile.url,
       imageUrl: primaryFile.imageUrl,
+      previewUrl: primaryFile.previewUrl,
       relativeUrl: primaryFile.relativeUrl,
       path: primaryFile.relativeUrl,
       filename: primaryFile.filename,
-      data: {
-        imageId: primaryFile.filename,
-        url: primaryFile.url,
-        imageUrl: primaryFile.imageUrl,
-        relativeUrl: primaryFile.relativeUrl,
-        path: primaryFile.relativeUrl,
-        filename: primaryFile.filename,
-        size: primaryFile.size,
-        mimetype: primaryFile.mimetype,
-      },
-      files: uploadedFiles,
-      count: uploadedFiles.length,
+      expiresAt: primaryFile.expiresAt,
+      data: primaryFile,
+      files: formattedFiles,
+      count: formattedFiles.length,
     });
   } catch (error) {
     next(error);
@@ -153,37 +146,11 @@ export const getAllImages = async (
 ): Promise<void> => {
   try {
     const baseUrl = getBaseUrl(req);
-    const queryFolder = (req.query.folder as string) || "images";
-    const targetDir = path.join(process.cwd(), "uploads", queryFolder);
+    const sessionId = ensureSessionId(req, res);
+    const userId = req.user?.id || null;
 
-    if (!fs.existsSync(targetDir)) {
-      res.status(200).json({
-        success: true,
-        count: 0,
-        total: 0,
-        data: [],
-      });
-      return;
-    }
-
-    const fileNames = fs.readdirSync(targetDir);
-    const images = fileNames
-      .filter((file) => !file.startsWith("."))
-      .map((fileName) => {
-        const filePath = path.join(targetDir, fileName);
-        const stats = fs.statSync(filePath);
-        const relativeUrl = `/uploads/${queryFolder}/${fileName}`;
-        return {
-          filename: fileName,
-          relativeUrl,
-          url: `${baseUrl}${relativeUrl}`,
-          imageUrl: `${baseUrl}${relativeUrl}`,
-          size: stats.size,
-          createdAt: stats.birthtime,
-          updatedAt: stats.mtime,
-        };
-      })
-      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+    const docs = await listSessionTempImages(sessionId, userId);
+    const images = docs.map((doc) => formatTempImage(doc, baseUrl));
 
     const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
     const limit = Math.max(1, parseInt(req.query.limit as string, 10) || 50);
@@ -206,42 +173,100 @@ export const getAllImages = async (
   }
 };
 
+const sendTempFileResponse = (res: Response, doc: ITempImage): void => {
+  res.setHeader("Content-Type", doc.mimetype || "application/octet-stream");
+  res.setHeader("Cache-Control", "private, no-store, max-age=0");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.sendFile(doc.storagePath);
+};
+
+export const serveTempImageFile = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  try {
+    const rawId = req.params.imageId || req.params.filename;
+    const imageId = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (!imageId || typeof imageId !== "string") {
+      res.status(400).json({ success: false, message: "Image ID is required" });
+      return;
+    }
+
+    const sessionId = getSessionIdFromRequest(req);
+    const userId = req.user?.id || null;
+    const result = await getAuthorizedTempImage(imageId, sessionId, userId);
+
+    if (result.status === "not_found" || result.status === "expired") {
+      res.status(404).json({
+        success: false,
+        message: "Temporary image not found or expired",
+      });
+      return;
+    }
+
+    if (result.status === "forbidden") {
+      res.status(403).json({
+        success: false,
+        message: "Access denied. This temporary image belongs to another browser session.",
+      });
+      return;
+    }
+
+    sendTempFileResponse(res, result.doc);
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const getImageByName = async (
   req: Request,
   res: Response,
   next: NextFunction,
 ): Promise<void> => {
   try {
-    const rawFilename = req.params.filename;
-    const filename = Array.isArray(rawFilename) ? rawFilename[0] : rawFilename;
-    if (!filename || typeof filename !== "string") {
-      res.status(400).json({ success: false, message: "Filename is required" });
+    const rawFilename = req.params.imageId || req.params.filename;
+    const imageId = Array.isArray(rawFilename) ? rawFilename[0] : rawFilename;
+    if (!imageId || typeof imageId !== "string") {
+      res.status(400).json({ success: false, message: "Image ID is required" });
       return;
     }
 
-    const safeFilename = path.basename(filename);
-    const filePath = path.join(UPLOAD_DIR, safeFilename);
+    const sessionId = getSessionIdFromRequest(req);
+    const userId = req.user?.id || null;
+    const result = await getAuthorizedTempImage(imageId, sessionId, userId);
 
-    if (!fs.existsSync(filePath)) {
-      res.status(404).json({ success: false, message: "Image not found" });
+    if (result.status === "not_found" || result.status === "expired") {
+      res.status(404).json({
+        success: false,
+        message: "Temporary image not found or expired",
+      });
       return;
     }
 
-    const stats = fs.statSync(filePath);
+    if (result.status === "forbidden") {
+      res.status(403).json({
+        success: false,
+        message: "Access denied. This temporary image belongs to another browser session.",
+      });
+      return;
+    }
+
+    const acceptHeader = String(req.headers.accept || "");
+    const wantsRaw =
+      req.query.raw === "true" ||
+      req.query.download === "true" ||
+      (acceptHeader.includes("image/") && !acceptHeader.includes("application/json"));
+
+    if (wantsRaw) {
+      sendTempFileResponse(res, result.doc);
+      return;
+    }
+
     const baseUrl = getBaseUrl(req);
-    const relativeUrl = `/uploads/images/${safeFilename}`;
-
     res.status(200).json({
       success: true,
-      data: {
-        filename: safeFilename,
-        relativeUrl,
-        url: `${baseUrl}${relativeUrl}`,
-        imageUrl: `${baseUrl}${relativeUrl}`,
-        size: stats.size,
-        createdAt: stats.birthtime,
-        updatedAt: stats.mtime,
-      },
+      data: formatTempImage(result.doc, baseUrl),
     });
   } catch (error) {
     next(error);
@@ -254,26 +279,117 @@ export const deleteImageByName = async (
   next: NextFunction,
 ): Promise<void> => {
   try {
-    const rawFilename = req.params.filename;
-    const filename = Array.isArray(rawFilename) ? rawFilename[0] : rawFilename;
-    if (!filename || typeof filename !== "string") {
-      res.status(400).json({ success: false, message: "Filename is required" });
+    const rawFilename = req.params.imageId || req.params.filename;
+    const imageId = Array.isArray(rawFilename) ? rawFilename[0] : rawFilename;
+    if (!imageId || typeof imageId !== "string") {
+      res.status(400).json({ success: false, message: "Image ID is required" });
       return;
     }
 
-    const safeFilename = path.basename(filename);
-    const filePath = path.join(UPLOAD_DIR, safeFilename);
+    const sessionId = getSessionIdFromRequest(req);
+    const userId = req.user?.id || null;
+    const result = await deleteSingleAuthorizedTempImage(imageId, sessionId, userId);
 
-    if (!fs.existsSync(filePath)) {
-      res.status(404).json({ success: false, message: "Image not found" });
+    if (result.status === "forbidden") {
+      res.status(403).json({
+        success: false,
+        message: "Access denied. Only the uploading browser session can delete this image.",
+      });
       return;
     }
 
-    fs.unlinkSync(filePath);
+    if (result.status === "not_found") {
+      res.status(404).json({ success: false, message: "Temporary image not found" });
+      return;
+    }
 
     res.status(200).json({
       success: true,
-      message: `Image ${safeFilename} deleted successfully`,
+      message: `Image ${result.imageId} deleted successfully`,
+      imageId: result.imageId,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const bulkDeleteImages = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  try {
+    const sessionId = getSessionIdFromRequest(req);
+    const userId = req.user?.id || null;
+    const payload = extractBodyPayload(req);
+    const ids = payload.imageIds || payload.ids || payload.filenames || [];
+
+    if (!Array.isArray(ids) || ids.length === 0) {
+      res.status(400).json({
+        success: false,
+        message: "imageIds array is required",
+      });
+      return;
+    }
+
+    const { deletedCount, deletedIds } = await deleteSessionTempImages(sessionId, userId, ids);
+
+    res.status(200).json({
+      success: true,
+      message: `Deleted ${deletedCount} temporary image(s)`,
+      deletedCount,
+      deletedIds,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const cleanupSessionImages = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  try {
+    const sessionId = getSessionIdFromRequest(req);
+    const userId = req.user?.id || null;
+    const payload = extractBodyPayload(req);
+    const ids = Array.isArray(payload.imageIds) ? payload.imageIds : undefined;
+
+    const { deletedCount, deletedIds } = await deleteSessionTempImages(sessionId, userId, ids);
+
+    res.status(200).json({
+      success: true,
+      message: `Cleaned up ${deletedCount} session temporary image(s)`,
+      deletedCount,
+      deletedIds,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const claimSessionImages = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  try {
+    const sessionId = getSessionIdFromRequest(req);
+    const payload = extractBodyPayload(req);
+    const userId = req.user?.id || (payload.userId ? String(payload.userId).trim() : "");
+
+    if (!userId) {
+      res.status(400).json({ success: false, message: "userId is required" });
+      return;
+    }
+
+    const claimedCount = await claimTempImagesForUser(sessionId, userId);
+
+    res.status(200).json({
+      success: true,
+      message: `Claimed ${claimedCount} temporary image(s)`,
+      claimedCount,
     });
   } catch (error) {
     next(error);

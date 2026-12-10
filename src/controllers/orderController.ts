@@ -2,7 +2,9 @@ import { Request, Response, NextFunction } from "express";
 import mongoose from "mongoose";
 import { Order, IOrderItem } from "../models/Order.Schema";
 import { Cart } from "../models/Cart.Schema";
+import { User } from "../models/User.Schema";
 import { saveIfBase64, sanitizeImages } from "../utils/fileUpload";
+import { upsertUserAddress } from "../utils/addressHelper";
 import {
   validateAndCalculateCoupon,
   recordCouponRedemption,
@@ -181,6 +183,7 @@ export const createOrder = async (
         inputShippingAddress?.address ||
         address ||
         "",
+      locality: inputShippingAddress?.locality || req.body.locality || "",
       city: inputShippingAddress?.city || city || "",
       state: inputShippingAddress?.state || state || "",
       pincode: inputShippingAddress?.pincode || inputShippingAddress?.zipCode || pincode || zipCode || "",
@@ -284,6 +287,23 @@ export const createOrder = async (
     });
 
     await order.save();
+
+    // Sync shippingAddress to the authenticated user's profile addresses
+    if (queryUserId && mongoose.Types.ObjectId.isValid(String(queryUserId))) {
+      try {
+        const userDoc = await User.findById(queryUserId);
+        if (userDoc) {
+          const modified = upsertUserAddress(userDoc, shippingAddress, {
+            setDefault: userDoc.addresses.length === 0,
+          });
+          if (modified) {
+            await userDoc.save();
+          }
+        }
+      } catch (addrSyncErr: any) {
+        console.error("Failed to sync shipping address to user profile:", addrSyncErr.message);
+      }
+    }
 
     // Increment coupon and offer usage count if a coupon was used
     if (appliedCouponCode) {

@@ -5,4 +5,5 @@ dist
 .DS_Store
 uploads/*
 !uploads/.gitkeep
+temp_uploads/
 scripts/sync*.ts

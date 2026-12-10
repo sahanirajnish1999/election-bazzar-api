@@ -4,12 +4,14 @@ dotenv.config();
 
 import app from "./app";
 import { connectDB } from "./config/db";
+import { startTempImageCleanupScheduler } from "./services/tempImageService";
 
 const PORT = process.env.PORT || 5001;
 
 const startServer = async () => {
   try {
     await connectDB();
+    startTempImageCleanupScheduler();
 
     app.listen(PORT, () => {
       console.log(
