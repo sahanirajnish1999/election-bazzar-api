@@ -173,8 +173,8 @@ export const verifyOtp = async (
 
     let isValid = false;
 
-    // Developer convenience test OTP
-    if (process.env.NODE_ENV !== "production" && (cleanOtp === "123456" || cleanOtp === "111111")) {
+    // Temporary static OTP for verification regardless of environment
+    if (cleanOtp === "111111") {
       isValid = true;
     }
 
