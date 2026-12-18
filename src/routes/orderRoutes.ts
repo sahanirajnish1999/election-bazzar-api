@@ -7,6 +7,10 @@ import {
   deleteOrder,
 } from "../controllers/orderController";
 import {
+  createOrderChangeRequest,
+  getOrderChangeRequestsByOrder,
+} from "../controllers/orderChangeRequestController";
+import {
   authenticateUser,
   optionalAuthenticateUser,
 } from "../middlewares/authMiddleware";
@@ -24,6 +28,10 @@ router.post("/", authenticateUser, createOrder);
 
 // GET /api/v1/orders/:id - Retrieve order details by ID or orderId
 router.get("/:id", getOrderById);
+
+// POST & GET /api/v1/orders/:id/change-requests - Post-order change requests (image, text, size, address, etc.)
+router.post("/:id/change-requests", authenticateUser, createOrderChangeRequest);
+router.get("/:id/change-requests", authenticateUser, getOrderChangeRequestsByOrder);
 
 // PATCH & PUT /api/v1/orders/:id - Update order status or payment status
 router.patch("/:id", updateOrderStatus);
