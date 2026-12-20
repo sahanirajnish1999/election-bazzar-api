@@ -4,6 +4,7 @@ import {
   getOrders,
   getOrderById,
   updateOrderStatus,
+  cancelOrder,
   deleteOrder,
 } from "../controllers/orderController";
 import {
@@ -32,6 +33,10 @@ router.get("/:id", getOrderById);
 // POST & GET /api/v1/orders/:id/change-requests - Post-order change requests (image, text, size, address, etc.)
 router.post("/:id/change-requests", authenticateUser, createOrderChangeRequest);
 router.get("/:id/change-requests", authenticateUser, getOrderChangeRequestsByOrder);
+
+// PATCH & POST /api/v1/orders/:id/cancel - Cancel an order by _id or orderId
+router.patch("/:id/cancel", cancelOrder);
+router.post("/:id/cancel", cancelOrder);
 
 // PATCH & PUT /api/v1/orders/:id - Update order status or payment status
 router.patch("/:id", updateOrderStatus);

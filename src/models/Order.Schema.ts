@@ -85,6 +85,9 @@ export interface IOrder extends Document {
   shippingFee: number;
   totalAmount: number;
   orderStatus: "pending" | "processing" | "shipped" | "delivered" | "cancelled";
+  cancellationReason?: string;
+  cancelledAt?: Date | null;
+  cancelledBy?: "user" | "admin" | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -269,6 +272,20 @@ const OrderSchema = new Schema<IOrder>(
       type: String,
       enum: ["pending", "processing", "shipped", "delivered", "cancelled"],
       default: "pending",
+    },
+    cancellationReason: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    cancelledAt: {
+      type: Date,
+      default: null,
+    },
+    cancelledBy: {
+      type: String,
+      enum: ["user", "admin", null],
+      default: null,
     },
   },
   {

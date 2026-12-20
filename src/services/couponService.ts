@@ -190,7 +190,7 @@ export const validateAndCalculateCoupon = async (
   }
 
   // Compute discount
-  let rawDiscount = 0;
+  let rawDiscount: number;
   if (coupon.discountType === "percentage") {
     rawDiscount = (safeSubtotal * coupon.discountValue) / 100;
     if (coupon.maxDiscountAmount && coupon.maxDiscountAmount > 0) {

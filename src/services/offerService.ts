@@ -168,7 +168,7 @@ export const createOfferWithCoupon = async (
 export const updateOfferAndCoupon = async (
   offerId: string,
   input: UpdateOfferInput,
-  adminId?: Types.ObjectId | string,
+  _adminId?: Types.ObjectId | string,
 ): Promise<{ offer: IOffer; coupon: ICoupon }> => {
   if (!mongoose.Types.ObjectId.isValid(offerId)) {
     throw new Error("Invalid offer ID format");

@@ -361,6 +361,22 @@ export const createOrder = async (
   }
 };
 
+const formatOrderSummary = (order: any) => {
+  const obj = order.toObject ? order.toObject() : { ...order };
+  return {
+    ...obj,
+    orderNumber: obj.orderId,
+    status: obj.orderStatus === "pending" ? "Confirmed" : obj.orderStatus,
+    pricing: {
+      total: obj.totalAmount,
+      subtotal: obj.subtotal,
+      shipping: obj.shippingFee,
+      taxes: obj.tax,
+    },
+    total: obj.totalAmount,
+  };
+};
+
 export const getOrders = async (
   req: Request,
   res: Response,
@@ -410,21 +426,40 @@ export const getOrders = async (
 
     const orders = await Order.find(query).sort({ createdAt: -1 });
 
-    const formattedOrders = orders.map((order) => {
-      const obj = order.toObject ? order.toObject() : { ...order };
-      return {
-        ...obj,
-        orderNumber: obj.orderId,
-        status: obj.orderStatus === "pending" ? "Confirmed" : obj.orderStatus,
-        pricing: {
-          total: obj.totalAmount,
-          subtotal: obj.subtotal,
-          shipping: obj.shippingFee,
-          taxes: obj.tax,
-        },
-        total: obj.totalAmount,
-      };
+    const formattedOrders = orders.map(formatOrderSummary);
+
+    res.status(200).json({
+      success: true,
+      count: formattedOrders.length,
+      data: formattedOrders,
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/v1/admin/orders/cancelled
+ * Admin endpoint to retrieve all cancelled orders
+ */
+export const getCancelledOrders = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const query: Record<string, any> = { orderStatus: "cancelled" };
+    if (typeof req.query.userId === "string" && req.query.userId.trim()) {
+      query.userId = req.query.userId.trim();
+    }
+
+    const orders = await Order.find(query).sort({
+      cancelledAt: -1,
+      updatedAt: -1,
+      createdAt: -1,
+    });
+
+    const formattedOrders = orders.map(formatOrderSummary);
 
     res.status(200).json({
       success: true,
@@ -545,6 +580,14 @@ export const updateOrderStatus = async (
 
     if (orderStatus) {
       order.orderStatus = orderStatus;
+      if (orderStatus === "cancelled") {
+        if (!order.cancelledAt) order.cancelledAt = new Date();
+        if (!order.cancelledBy) order.cancelledBy = isAdmin ? "admin" : "user";
+        const reason = req.body?.reason ?? req.body?.cancellationReason;
+        if (typeof reason === "string" && reason.trim()) {
+          order.cancellationReason = reason.trim();
+        }
+      }
     }
     if (paymentStatus) {
       order.paymentDetails.paymentStatus = paymentStatus;
@@ -561,6 +604,101 @@ export const updateOrderStatus = async (
     res.status(200).json({
       success: true,
       message: "Order updated successfully",
+      data: order,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * PATCH / POST /api/v1/orders/:id/cancel
+ * Cancels an order by MongoDB _id or orderId, enforcing ownership/admin permissions
+ */
+export const cancelOrder = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const rawId = req.params.id;
+    const id = Array.isArray(rawId) ? rawId[0] : rawId;
+
+    let order = null;
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      order = await Order.findById(id);
+    }
+    if (!order) {
+      order = await Order.findOne({ orderId: id });
+    }
+
+    if (!order) {
+      res.status(404).json({
+        success: false,
+        message: "Order not found",
+      });
+      return;
+    }
+
+    const isAdmin = Boolean(
+      req.admin ||
+      req.user?.role === "admin" ||
+      req.user?.role === "superadmin"
+    );
+    const authenticatedUserId = req.user?.id || null;
+    const sessionId = (
+      (req.headers["x-session-id"] as string) ||
+      (req.headers["session-id"] as string) ||
+      req.query.sessionId
+    )?.toString().trim() || null;
+
+    const isOwner = Boolean(
+      authenticatedUserId && order.userId && order.userId === authenticatedUserId
+    );
+    const isSessionOwner = Boolean(
+      !order.userId && order.sessionId && sessionId && order.sessionId === sessionId
+    );
+
+    if (!isAdmin && !isOwner && !isSessionOwner) {
+      res.status(403).json({
+        success: false,
+        message: "Access denied. You do not have permission to cancel this order",
+      });
+      return;
+    }
+
+    if (order.orderStatus === "cancelled") {
+      res.status(400).json({
+        success: false,
+        message: "Order is already cancelled",
+      });
+      return;
+    }
+
+    const cancellableStatuses = new Set(["pending", "processing"]);
+    if (!cancellableStatuses.has(order.orderStatus)) {
+      res.status(400).json({
+        success: false,
+        message: `Order cannot be cancelled after it has been dispatched (current status: ${order.orderStatus})`,
+      });
+      return;
+    }
+
+    const rawReason = req.body?.reason ?? req.body?.cancellationReason;
+    const reason = typeof rawReason === "string" ? rawReason.trim() : "";
+
+    order.orderStatus = "cancelled";
+    order.cancelledAt = new Date();
+    order.cancelledBy = isAdmin ? "admin" : "user";
+    if (reason) {
+      order.cancellationReason = reason;
+    }
+
+    await order.save();
+
+    res.status(200).json({
+      success: true,
+      message: "Order cancelled successfully",
       data: order,
     });
   } catch (error) {

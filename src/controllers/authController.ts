@@ -500,9 +500,25 @@ export const uploadProfileImage = async (
     }
 
     // 2. Base64 encoded image
-    if (!imageUrl && req.body) {
-      const rawBase64 = req.body.image || req.body.file || req.body.profileImage || req.body.imageUrl;
-      if (rawBase64 && typeof rawBase64 === "string") {
+    if (!imageUrl && req.body && typeof req.body === "object") {
+      const acceptedKeys = new Set([
+        "image",
+        "file",
+        "profileimage",
+        "profile_image",
+        "imageurl",
+        "image_url",
+        "avatar",
+        "photo",
+      ]);
+      const matchedKey = Object.keys(req.body).find(
+        (key) =>
+          acceptedKeys.has(key.toLowerCase()) &&
+          typeof req.body[key] === "string" &&
+          req.body[key].trim()
+      );
+      const rawBase64 = matchedKey ? req.body[matchedKey].trim() : "";
+      if (rawBase64) {
         if (isBase64DataUrl(rawBase64) || rawBase64.startsWith("data:image/")) {
           const relativeUrl = saveBase64Image(rawBase64, "profiles");
           imageUrl = `${baseUrl}${relativeUrl}`;
