@@ -12,6 +12,7 @@ import {
   getRatingsByCustomerIdAdmin,
 } from "../controllers/adminController";
 import { getOrders, getCancelledOrders, getOrderById, cancelOrder } from "../controllers/orderController";
+import { getAdminDashboard } from "../controllers/dashboardController";
 import {
   getAllOrderChangeRequestsAdmin,
   getOrderChangeRequestByIdAdmin,
@@ -31,6 +32,7 @@ router.post("/register", registerAdmin);
 router.post("/login", loginAdmin);
 
 router.get("/me", authenticateAdmin, getAdminProfile);
+router.get("/dashboard", authenticateAdmin, getAdminDashboard);
 router.get("/all", authenticateAdmin, getAllAdmins);
 router.get("/users", authenticateAdmin, getAllUsers);
 router.get("/users/:id", authenticateAdmin, getUserById);
