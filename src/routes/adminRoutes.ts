@@ -4,7 +4,19 @@ import {
   loginAdmin,
   getAdminProfile,
   getAllAdmins,
+  getAllUsers,
+  getUserById,
+  getAllPayments,
+  getPaymentById,
+  getAllRatingsAdmin,
+  getRatingsByCustomerIdAdmin,
 } from "../controllers/adminController";
+import { getOrders, getCancelledOrders, getOrderById, cancelOrder } from "../controllers/orderController";
+import {
+  getAllOrderChangeRequestsAdmin,
+  getOrderChangeRequestByIdAdmin,
+  updateOrderChangeRequestAdmin,
+} from "../controllers/orderChangeRequestController";
 import { authenticateAdmin } from "../middlewares/authMiddleware";
 import { getAllOffers } from "../controllers/offerController";
 import {
@@ -20,6 +32,21 @@ router.post("/login", loginAdmin);
 
 router.get("/me", authenticateAdmin, getAdminProfile);
 router.get("/all", authenticateAdmin, getAllAdmins);
+router.get("/users", authenticateAdmin, getAllUsers);
+router.get("/users/:id", authenticateAdmin, getUserById);
+router.get("/orders", authenticateAdmin, getOrders);
+router.get("/orders/cancelled", authenticateAdmin, getCancelledOrders);
+router.get("/orders/:id", authenticateAdmin, getOrderById);
+router.patch("/orders/:id/cancel", authenticateAdmin, cancelOrder);
+router.post("/orders/:id/cancel", authenticateAdmin, cancelOrder);
+router.get("/payments", authenticateAdmin, getAllPayments);
+router.get("/payments/:id", authenticateAdmin, getPaymentById);
+router.get("/ratings", authenticateAdmin, getAllRatingsAdmin);
+router.get("/ratings/customer/:customerId", authenticateAdmin, getRatingsByCustomerIdAdmin);
+router.get("/order-change-requests", authenticateAdmin, getAllOrderChangeRequestsAdmin);
+router.get("/order-change-requests/:requestId", authenticateAdmin, getOrderChangeRequestByIdAdmin);
+router.patch("/order-change-requests/:requestId", authenticateAdmin, updateOrderChangeRequestAdmin);
+router.put("/order-change-requests/:requestId", authenticateAdmin, updateOrderChangeRequestAdmin);
 router.get("/offers", getAllOffers);
 router.get("/complaints", authenticateAdmin, getAdminComplaints);
 router.get("/complaints/:id", authenticateAdmin, getComplaintById);

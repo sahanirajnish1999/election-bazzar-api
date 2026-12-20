@@ -23,6 +23,7 @@ import newsletterRoutes from "./routes/newsletterRoutes";
 import offerRoutes from "./routes/offerRoutes";
 import complaintRoutes from "./routes/complaintRoutes";
 import ratingRoutes from "./routes/ratingRoutes";
+import addressRoutes from "./routes/addressRoutes";
 
 const app = express();
 
@@ -79,6 +80,7 @@ app.use("/api/v1/offers", offerRoutes);
 app.use("/api/v1/coupons", offerRoutes);
 app.use("/api/v1/complaints", complaintRoutes);
 app.use("/api/v1/ratings", ratingRoutes);
+app.use("/api/v1/addresses", addressRoutes);
 app.use("/api/offers", offerRoutes);
 app.use("/api/coupons", offerRoutes);
 
