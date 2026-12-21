@@ -13,6 +13,7 @@ const router = Router();
 
 router.post("/", authenticateAdmin, createOrUpdatePrice);
 router.put("/:id", authenticateAdmin, updatePrice);
+router.patch("/:id", authenticateAdmin, updatePrice);
 
 router.post("/decide", decidePriceFromShape);
 router.get("/decide/:shapeId", decidePriceFromShape);
