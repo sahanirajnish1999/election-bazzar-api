@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   createOrder,
   getOrders,
+  getOrderSummary,
   getOrderById,
   updateOrderStatus,
   cancelOrder,
@@ -21,8 +22,11 @@ const router = Router();
 // Apply optionalAuthenticateUser so authenticated users have req.user populated
 router.use(optionalAuthenticateUser);
 
-// GET /api/v1/orders - Retrieve orders for user or admin
+// GET /api/v1/orders - Retrieve orders (includes summary) for user or admin
 router.get("/", getOrders);
+
+// GET /api/v1/orders/summary - Lightweight order stats (totalSpend, totalOrders, deliveredOrders)
+router.get("/summary", getOrderSummary);
 
 // POST /api/v1/orders - Create a new order (requires authenticated user)
 router.post("/", authenticateUser, createOrder);
