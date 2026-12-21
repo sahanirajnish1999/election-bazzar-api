@@ -521,11 +521,30 @@ export const getOrderById = async (
 
     res.status(200).json({
       success: true,
-      data: order,
+      data: formatOrderSummary(order),
     });
   } catch (error) {
     next(error);
   }
+};
+
+const VALID_ORDER_STATUSES = [
+  "pending",
+  "processing",
+  "shipped",
+  "delivered",
+  "cancelled",
+] as const;
+
+const normalizeOrderStatusInput = (raw: unknown): (typeof VALID_ORDER_STATUSES)[number] | null => {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const cleaned = raw.trim().toLowerCase();
+  if (cleaned === "confirmed") return "pending";
+  if (cleaned === "dispatched") return "shipped";
+  if ((VALID_ORDER_STATUSES as readonly string[]).includes(cleaned)) {
+    return cleaned as (typeof VALID_ORDER_STATUSES)[number];
+  }
+  return null;
 };
 
 export const updateOrderStatus = async (
@@ -536,7 +555,17 @@ export const updateOrderStatus = async (
   try {
     const rawId = req.params.id;
     const id = Array.isArray(rawId) ? rawId[0] : rawId;
-    const { orderStatus, paymentStatus, transactionId } = req.body;
+    const { orderStatus, status, paymentStatus, transactionId } = req.body || {};
+    const rawStatus = orderStatus ?? status;
+    const normalizedStatus = rawStatus !== undefined ? normalizeOrderStatusInput(rawStatus) : undefined;
+
+    if (rawStatus !== undefined && !normalizedStatus) {
+      res.status(400).json({
+        success: false,
+        message: `Invalid orderStatus. Allowed values: ${VALID_ORDER_STATUSES.join(", ")}`,
+      });
+      return;
+    }
 
     let order = null;
     if (mongoose.Types.ObjectId.isValid(id)) {
@@ -570,7 +599,7 @@ export const updateOrderStatus = async (
       return;
     }
 
-    if (!isAdmin && orderStatus && orderStatus !== "cancelled") {
+    if (!isAdmin && normalizedStatus && normalizedStatus !== "cancelled") {
       res.status(403).json({
         success: false,
         message: "Only administrators can update order fulfillment status",
@@ -578,9 +607,9 @@ export const updateOrderStatus = async (
       return;
     }
 
-    if (orderStatus) {
-      order.orderStatus = orderStatus;
-      if (orderStatus === "cancelled") {
+    if (normalizedStatus) {
+      order.orderStatus = normalizedStatus;
+      if (normalizedStatus === "cancelled") {
         if (!order.cancelledAt) order.cancelledAt = new Date();
         if (!order.cancelledBy) order.cancelledBy = isAdmin ? "admin" : "user";
         const reason = req.body?.reason ?? req.body?.cancellationReason;
@@ -604,7 +633,7 @@ export const updateOrderStatus = async (
     res.status(200).json({
       success: true,
       message: "Order updated successfully",
-      data: order,
+      data: formatOrderSummary(order),
     });
   } catch (error) {
     next(error);

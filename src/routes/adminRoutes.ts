@@ -11,7 +11,13 @@ import {
   getAllRatingsAdmin,
   getRatingsByCustomerIdAdmin,
 } from "../controllers/adminController";
-import { getOrders, getCancelledOrders, getOrderById, cancelOrder } from "../controllers/orderController";
+import {
+  getOrders,
+  getCancelledOrders,
+  getOrderById,
+  updateOrderStatus,
+  cancelOrder,
+} from "../controllers/orderController";
 import { getAdminDashboard } from "../controllers/dashboardController";
 import {
   getAllOrderChangeRequestsAdmin,
@@ -39,6 +45,10 @@ router.get("/users/:id", authenticateAdmin, getUserById);
 router.get("/orders", authenticateAdmin, getOrders);
 router.get("/orders/cancelled", authenticateAdmin, getCancelledOrders);
 router.get("/orders/:id", authenticateAdmin, getOrderById);
+router.patch("/orders/:id", authenticateAdmin, updateOrderStatus);
+router.put("/orders/:id", authenticateAdmin, updateOrderStatus);
+router.patch("/orders/:id/status", authenticateAdmin, updateOrderStatus);
+router.put("/orders/:id/status", authenticateAdmin, updateOrderStatus);
 router.patch("/orders/:id/cancel", authenticateAdmin, cancelOrder);
 router.post("/orders/:id/cancel", authenticateAdmin, cancelOrder);
 router.get("/payments", authenticateAdmin, getAllPayments);
