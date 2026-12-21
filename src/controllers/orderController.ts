@@ -361,6 +361,41 @@ export const createOrder = async (
   }
 };
 
+const computeOrderSummary = async (scopeFilter: Record<string, any>) => {
+  const [agg] = await Order.aggregate([
+    { $match: scopeFilter },
+    {
+      $group: {
+        _id: null,
+        totalOrders: { $sum: 1 },
+        deliveredOrders: {
+          $sum: { $cond: [{ $eq: ["$orderStatus", "delivered"] }, 1, 0] },
+        },
+        cancelledOrders: {
+          $sum: { $cond: [{ $eq: ["$orderStatus", "cancelled"] }, 1, 0] },
+        },
+        totalSpend: {
+          $sum: {
+            $cond: [{ $ne: ["$orderStatus", "cancelled"] }, "$totalAmount", 0],
+          },
+        },
+      },
+    },
+  ]);
+
+  const totalOrders = agg?.totalOrders || 0;
+  const deliveredOrders = agg?.deliveredOrders || 0;
+  const cancelledOrders = agg?.cancelledOrders || 0;
+
+  return {
+    totalSpend: Number((agg?.totalSpend || 0).toFixed(2)),
+    totalOrders,
+    deliveredOrders,
+    cancelledOrders,
+    activeOrders: Math.max(0, totalOrders - deliveredOrders - cancelledOrders),
+  };
+};
+
 const formatOrderSummary = (order: any) => {
   const obj = order.toObject ? order.toObject() : { ...order };
   return {
@@ -411,27 +446,94 @@ export const getOrders = async (
       // Guest user: strictly view orders for this session!
       query.sessionId = sessionId;
     } else {
-      // Unauthenticated guest with no session: CANNOT VIEW ANY ORDERS!
       res.status(200).json({
         success: true,
         count: 0,
+        summary: {
+          totalSpend: 0,
+          totalOrders: 0,
+          deliveredOrders: 0,
+          cancelledOrders: 0,
+          activeOrders: 0,
+        },
         data: [],
       });
       return;
     }
 
+    const scopeFilter = { ...query };
+
     if (status) {
       query.orderStatus = status;
     }
 
-    const orders = await Order.find(query).sort({ createdAt: -1 });
+    const [orders, summary] = await Promise.all([
+      Order.find(query).sort({ createdAt: -1 }),
+      computeOrderSummary(scopeFilter),
+    ]);
 
     const formattedOrders = orders.map(formatOrderSummary);
 
     res.status(200).json({
       success: true,
       count: formattedOrders.length,
+      summary,
       data: formattedOrders,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/v1/orders/summary
+ * Returns lightweight order KPIs (totalSpend, totalOrders, deliveredOrders) for the user/session
+ */
+export const getOrderSummary = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const isAdmin = Boolean(
+      req.admin ||
+      req.user?.role === "admin" ||
+      req.user?.role === "superadmin"
+    );
+    const authenticatedUserId = req.user?.id || null;
+    const sessionId = (
+      (req.headers["x-session-id"] as string) ||
+      (req.headers["session-id"] as string) ||
+      req.query.sessionId
+    )?.toString().trim() || null;
+
+    const scopeFilter: Record<string, any> = {};
+    if (isAdmin) {
+      if (req.query.userId) scopeFilter.userId = req.query.userId;
+      else if (sessionId) scopeFilter.sessionId = sessionId;
+    } else if (authenticatedUserId) {
+      scopeFilter.userId = authenticatedUserId;
+    } else if (sessionId) {
+      scopeFilter.sessionId = sessionId;
+    } else {
+      res.status(200).json({
+        success: true,
+        data: {
+          totalSpend: 0,
+          totalOrders: 0,
+          deliveredOrders: 0,
+          cancelledOrders: 0,
+          activeOrders: 0,
+        },
+      });
+      return;
+    }
+
+    const summary = await computeOrderSummary(scopeFilter);
+
+    res.status(200).json({
+      success: true,
+      data: summary,
     });
   } catch (error) {
     next(error);

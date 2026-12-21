@@ -53,8 +53,15 @@ const ShapeSchema = new Schema<IShape>(
   {
     timestamps: true,
     versionKey: false,
+    id: false,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
   },
 );
+
+ShapeSchema.virtual("isActive").get(function () {
+  return this.status === "active";
+});
 
 ShapeSchema.index({ categoryId: 1, slug: 1 }, { unique: true });
 

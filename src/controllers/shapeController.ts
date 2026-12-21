@@ -391,3 +391,110 @@ export const deleteShape = async (
     next(error);
   }
 };
+
+export const updateShapeStatus = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  try {
+    const rawId = req.params.id;
+    const id = Array.isArray(rawId) ? rawId[0] : rawId;
+
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      res.status(400).json({ success: false, message: "Valid Shape ID is required" });
+      return;
+    }
+
+    const shape = await Shape.findById(id);
+    if (!shape) {
+      res.status(404).json({ success: false, message: "Shape not found" });
+      return;
+    }
+
+    const rawStatus = req.body?.status;
+    let nextStatus: "active" | "inactive";
+
+    if (rawStatus === undefined || rawStatus === null || rawStatus === "") {
+      nextStatus = shape.status === "active" ? "inactive" : "active";
+    } else if (rawStatus === "active" || rawStatus === "inactive") {
+      nextStatus = rawStatus;
+    } else {
+      res.status(400).json({
+        success: false,
+        message: "Status must be 'active' or 'inactive'",
+      });
+      return;
+    }
+
+    shape.status = nextStatus;
+    await shape.save();
+
+    res.status(200).json({
+      success: true,
+      message: `Shape marked as ${nextStatus}`,
+      data: shape,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateCategoryShapesStatus = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  try {
+    const rawTarget = req.params.id ?? req.params.slug;
+    const target = Array.isArray(rawTarget) ? rawTarget[0] : rawTarget;
+    const { status } = req.body || {};
+
+    if (!target || typeof target !== "string") {
+      res.status(400).json({
+        success: false,
+        message: "Category ID or slug is required",
+      });
+      return;
+    }
+
+    if (status !== "active" && status !== "inactive") {
+      res.status(400).json({
+        success: false,
+        message: "Status must be 'active' or 'inactive'",
+      });
+      return;
+    }
+
+    const category = mongoose.Types.ObjectId.isValid(target)
+      ? await Category.findById(target)
+      : await Category.findOne({ slug: target.toLowerCase().trim() });
+
+    if (!category) {
+      res.status(404).json({
+        success: false,
+        message: "Category not found",
+      });
+      return;
+    }
+
+    const result = await Shape.updateMany(
+      { categoryId: category._id },
+      { $set: { status } },
+    );
+
+    res.status(200).json({
+      success: true,
+      message: `All shapes in '${category.name}' marked as ${status}`,
+      data: {
+        categoryId: category._id,
+        categorySlug: category.slug,
+        status,
+        matchedCount: result.matchedCount,
+        modifiedCount: result.modifiedCount,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};

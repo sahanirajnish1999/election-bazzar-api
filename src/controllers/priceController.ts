@@ -331,8 +331,13 @@ export const getPricingShapesByProductId = async (
     }
 
     let shapes: any[] = [];
+    const requestedStatus = req.query.status;
     if (category) {
-      shapes = await Shape.find({ categoryId: category._id, status: "active" });
+      const shapeFilter: Record<string, any> = { categoryId: category._id };
+      if (requestedStatus === "active" || requestedStatus === "inactive") {
+        shapeFilter.status = requestedStatus;
+      }
+      shapes = await Shape.find(shapeFilter);
     } else {
       // 2. Try resolving as a direct Shape
       let shapeDoc: any = null;
@@ -406,6 +411,8 @@ export const getPricingShapesByProductId = async (
         shapeId: shape._id,
         shapeName: shape.name,
         slug: shape.slug,
+        status: shape.status,
+        isActive: shape.status === "active",
         image: shape.image,
         startingPrice: basePrice,
         startingMrp: baseMrp,
